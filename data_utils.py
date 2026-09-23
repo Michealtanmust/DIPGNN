@@ -1,6 +1,3 @@
-"""
-data_utils.py - 从CSV文件读取股票数据（自动读取data目录下所有CSV）
-"""
 
 import os
 import glob
@@ -16,8 +13,6 @@ warnings.filterwarnings('ignore')
 
 
 class StockDataProcessor:
-    """股票数据处理器：自动读取所有CSV、预处理、构建图"""
-
     def __init__(self, config):
         self.config = config
         self.stock_data_path = config.stock_data_path
@@ -25,7 +20,6 @@ class StockDataProcessor:
         self.node_feat_dim = config.node_feat_dim
         self.edge_feat_dim = config.edge_feat_dim
 
-        # 使用基础特征列
         self.feature_columns = [
             'close', 'open', 'high', 'low',
             'volume_no', 'turnoverRatio',
@@ -34,18 +28,14 @@ class StockDataProcessor:
             'circulating_market_cap'
         ]
 
-        # 自动获取所有股票
         self.stock_list = self._get_stock_list()
         self.num_nodes = len(self.stock_list)
         self.scaler = StandardScaler()
 
-        print(f"   自动发现 {self.num_nodes} 只股票")
 
     def _get_stock_list(self) -> List[str]:
-        """自动获取data目录下所有股票CSV文件"""
         csv_files = []
 
-        # 支持多种文件命名格式
         pattern1 = os.path.join(self.stock_data_path, "stock_*.csv")
         csv_files.extend(glob.glob(pattern1))
 
@@ -55,13 +45,8 @@ class StockDataProcessor:
             if not basename.startswith('stock_'):
                 csv_files.append(f)
 
-        # 去重
         csv_files = list(set(csv_files))
 
-        if not csv_files:
-            raise FileNotFoundError(f"在 {self.stock_data_path} 目录下未找到任何CSV文件")
-
-        # 提取股票代码
         stock_list = []
         for f in csv_files:
             basename = os.path.basename(f)
@@ -76,7 +61,6 @@ class StockDataProcessor:
         return sorted(stock_list)
 
     def load_stock_data(self, stock_code: str) -> pd.DataFrame:
-        """加载单个股票CSV数据"""
         possible_files = [
             os.path.join(self.stock_data_path, f"stock_{stock_code}.csv"),
             os.path.join(self.stock_data_path, f"{stock_code}.csv"),
@@ -88,10 +72,6 @@ class StockDataProcessor:
                 df = pd.read_csv(file_path)
                 break
 
-        if df is None:
-            raise FileNotFoundError(f"找不到股票数据文件: {stock_code}")
-
-        # 确保日期列存在并排序
         if 'date' in df.columns:
             df['date'] = pd.to_datetime(df['date'])
             df = df.sort_values('date')
@@ -99,20 +79,16 @@ class StockDataProcessor:
             df['date'] = pd.to_datetime(df['Date'])
             df = df.sort_values('date')
 
-        # 处理缺失值
         df = df.fillna(method='ffill').fillna(method='bfill').fillna(0)
 
         return df
 
     def compute_node_features(self, df: pd.DataFrame) -> np.ndarray:
-        """计算节点特征"""
-        # 使用可用特征列
         available_cols = [col for col in self.feature_columns if col in df.columns]
 
         if available_cols:
             feature_data = df[available_cols].values.astype(np.float32)
         else:
-            # 使用所有数值列
             numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
             exclude_cols = ['is_st', 'flag', 'interval_days']
             numeric_cols = [c for c in numeric_cols if c not in exclude_cols]
@@ -121,10 +97,8 @@ class StockDataProcessor:
             else:
                 feature_data = np.random.randn(len(df), self.node_feat_dim).astype(np.float32)
 
-        # 填充NaN
         feature_data = np.nan_to_num(feature_data, nan=0.0, posinf=0.0, neginf=0.0)
 
-        # 截断或填充到固定长度
         target_len = self.num_time_steps
         if len(feature_data) > target_len:
             feature_data = feature_data[-target_len:]
@@ -133,31 +107,24 @@ class StockDataProcessor:
             pad_data = np.tile(feature_data[0:1], (pad_len, 1))
             feature_data = np.vstack([pad_data, feature_data])
 
-        # 标准化
         self.scaler.fit(feature_data)
         feature_data = self.scaler.transform(feature_data)
 
-        # 确保特征维度正确
         actual_dim = feature_data.shape[1]
         if actual_dim != self.node_feat_dim:
-            # 如果实际维度与配置不同，调整
             if actual_dim < self.node_feat_dim:
-                # 填充
                 pad = np.zeros((feature_data.shape[0], self.node_feat_dim - actual_dim))
                 feature_data = np.hstack([feature_data, pad])
             else:
-                # 截断
                 feature_data = feature_data[:, :self.node_feat_dim]
 
         return feature_data
 
     def compute_correlation_matrix(self, all_features: np.ndarray,
                                    window: int = 20) -> Tuple[np.ndarray, np.ndarray]:
-        """计算股票间的互相关矩阵"""
         N = all_features.shape[1]
         T = all_features.shape[0]
 
-        # 使用收盘价（第一列通常是close）
         prices = all_features[:, :, 0]
 
         corr_matrix = np.zeros((N, N))
@@ -233,7 +200,6 @@ class StockDataProcessor:
         return corr_matrix, lag_matrix
 
     def build_edge_indices(self, corr_matrix: np.ndarray) -> np.ndarray:
-        """从相关矩阵构建边索引"""
         N = corr_matrix.shape[0]
         edges = []
 
@@ -267,7 +233,6 @@ class StockDataProcessor:
 
 
 class StockESGDataset(Dataset):
-    """从CSV股票数据构建的ESG事件数据集"""
     def __init__(self,
                  config,
                  split: str = "train",
@@ -283,15 +248,12 @@ class StockESGDataset(Dataset):
         self.data_file = os.path.join(self.data_root, f"stock_data_{split}.pkl")
 
         if os.path.exists(self.data_file) and not force_regen:
-            print(f"   从本地加载处理后的数据: {self.data_file}")
             self._load_data()
         else:
-            print(f"   从CSV文件处理数据: {split} split")
             self._process_data(seed)
             self._save_data()
 
     def _process_data(self, seed: int):
-        """处理原始CSV数据"""
         np.random.seed(seed)
         torch.manual_seed(seed)
 
@@ -299,9 +261,6 @@ class StockESGDataset(Dataset):
         self.num_nodes = processor.num_nodes
         self.stock_list = processor.stock_list
 
-        print(f"   处理 {self.num_nodes} 只股票的数据...")
-
-        # 加载所有股票数据
         all_features = []
         failed_stocks = []
 
@@ -311,38 +270,31 @@ class StockESGDataset(Dataset):
                 features = processor.compute_node_features(df)
                 all_features.append(features)
             except Exception as e:
-                print(f"   警告: 加载股票 {stock} 失败: {e}")
                 failed_stocks.append(stock)
                 features = np.random.randn(processor.num_time_steps, self.config.node_feat_dim).astype(np.float32)
                 all_features.append(features)
 
-        # 更新股票列表
         if failed_stocks:
             self.stock_list = [s for s in processor.stock_list if s not in failed_stocks]
             self.num_nodes = len(self.stock_list)
             all_features = [all_features[i] for i in range(len(processor.stock_list))
                           if processor.stock_list[i] not in failed_stocks]
 
-        # 对齐时间步
         min_length = min([f.shape[0] for f in all_features])
         all_features = [f[:min_length] for f in all_features]
         all_features = np.stack(all_features, axis=1)  # [T, N, D]
 
-        # 构建边
         corr_matrix, lag_matrix = processor.compute_correlation_matrix(all_features)
         edge_indices = processor.build_edge_indices(corr_matrix)
 
-        # 提取数据
         self.num_time_steps = min(self.config.num_time_steps, all_features.shape[0])
         self.node_features = all_features[:self.num_time_steps]  # [T, N, D]
         self.edge_indices = torch.tensor(edge_indices, dtype=torch.long)  # [2, E]
 
-        # 确保边特征维度正确
         E = self.edge_indices.shape[1]
         edge_feat_dim = self.config.edge_feat_dim
 
         if E == 0:
-            print(f"   警告: 没有构建出边，创建随机边")
             edge_indices = []
             n = min(self.num_nodes, 30)
             for i in range(n):
@@ -352,7 +304,6 @@ class StockESGDataset(Dataset):
             self.edge_indices = torch.tensor(edge_indices, dtype=torch.long).T
             E = self.edge_indices.shape[1]
 
-        # 构建边特征
         edge_features_list = []
         for e in range(E):
             i, j = self.edge_indices[0, e].item(), self.edge_indices[1, e].item()
@@ -361,17 +312,14 @@ class StockESGDataset(Dataset):
             else:
                 corr_val = 0.5
 
-            # 确保边特征维度为 edge_feat_dim
             if edge_feat_dim == 1:
                 feat = [corr_val]
             else:
-                # 使用相关系数 + 随机特征
                 feat = [corr_val] + np.random.randn(edge_feat_dim - 1).tolist()
             edge_features_list.append(feat)
 
         self.edge_features = torch.tensor(np.array(edge_features_list), dtype=torch.float)  # [E, edge_feat_dim]
 
-        # 时滞
         lags = []
         for e in range(E):
             i, j = self.edge_indices[0, e].item(), self.edge_indices[1, e].item()
@@ -381,11 +329,9 @@ class StockESGDataset(Dataset):
                 lags.append(0)
         self.lags = torch.tensor(lags, dtype=torch.float) / 10.0
 
-        # 生成模拟状态标签
         T, N, D = self.node_features.shape
         self.state_labels = self._generate_state_labels(T, N)
 
-        # 种子节点
         if E > 0:
             src_counts = torch.bincount(self.edge_indices[0], minlength=N)
             dst_counts = torch.bincount(self.edge_indices[1], minlength=N)
@@ -395,7 +341,6 @@ class StockESGDataset(Dataset):
         else:
             self.seed_nodes = torch.randint(0, N, (min(5, N),))
 
-        # 传播矩阵和扩散指数
         self.propagation_matrix = torch.randn(T, N, N)
         self.diffusion_index = torch.randn(T)
 
@@ -404,13 +349,8 @@ class StockESGDataset(Dataset):
 
         self.node_features = torch.tensor(self.node_features, dtype=torch.float)
 
-        print(f"   数据形状: [T={T}, N={N}, D={self.node_feat_dim}]")
-        print(f"   边数: {E}")
-        print(f"   边特征维度: {self.edge_feat_dim}")
-        print(f"   种子节点数: {len(self.seed_nodes)}")
 
     def _generate_state_labels(self, T: int, N: int) -> torch.Tensor:
-        """生成模拟状态标签"""
         labels = torch.zeros(T, N, dtype=torch.long)
 
         for t in range(T):
@@ -429,7 +369,6 @@ class StockESGDataset(Dataset):
         return labels
 
     def _save_data(self):
-        """保存处理后的数据"""
         data = {
             'node_features': self.node_features,
             'edge_indices': self.edge_indices,
@@ -449,7 +388,6 @@ class StockESGDataset(Dataset):
             pickle.dump(data, f)
 
     def _load_data(self):
-        """从本地加载数据"""
         with open(self.data_file, 'rb') as f:
             data = pickle.load(f)
 
@@ -489,7 +427,6 @@ class StockESGDataset(Dataset):
 
 
 def collate_fn(batch):
-    """自定义批处理函数"""
     node_features = torch.stack([item['node_features'] for item in batch])
     state_labels = torch.stack([item['state_labels'] for item in batch])
     propagation_matrix = torch.stack([item['propagation_matrix'] for item in batch])
@@ -509,8 +446,6 @@ def collate_fn(batch):
 
 
 def get_dataloaders(config, force_regen: bool = False) -> Tuple[DataLoader, DataLoader, DataLoader]:
-    """创建训练、验证、测试数据加载器"""
-
     full_dataset = StockESGDataset(
         config=config,
         split="full",
@@ -531,13 +466,6 @@ def get_dataloaders(config, force_regen: bool = False) -> Tuple[DataLoader, Data
     val_dataset = torch.utils.data.Subset(full_dataset, val_indices)
     test_dataset = torch.utils.data.Subset(full_dataset, test_indices)
 
-    print(f"\n   训练集: {len(train_dataset)} 时间步")
-    print(f"   验证集: {len(val_dataset)} 时间步")
-    print(f"   测试集: {len(test_dataset)} 时间步")
-    print(f"   节点数(股票数): {full_dataset.num_nodes}")
-    print(f"   边数: {full_dataset.edge_indices.shape[1]}")
-    print(f"   节点特征维度: {full_dataset.node_feat_dim}")
-    print(f"   边特征维度: {full_dataset.edge_feat_dim}")
 
     config.num_nodes = full_dataset.num_nodes
     config.node_feat_dim = full_dataset.node_feat_dim

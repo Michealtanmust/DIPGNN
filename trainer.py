@@ -1,7 +1,3 @@
-"""
-trainer.py - DIPGNN训练器
-"""
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -16,8 +12,6 @@ from config import DIPGNNConfig
 
 
 class DIPGNNTrainer:
-    """支持GPU加速的训练器"""
-
     def __init__(self, model: DIPGNN, config: DIPGNNConfig):
         self.config = config
 
@@ -26,7 +20,6 @@ class DIPGNNTrainer:
         self.model = model.to(self.device)
 
         if len(config.device_ids) > 1:
-            print(f"   使用 DataParallel 在 GPU {config.device_ids} 上训练")
             self.model = nn.DataParallel(self.model, device_ids=config.device_ids)
             self.model.device = self.device
 
@@ -47,9 +40,6 @@ class DIPGNNTrainer:
         self.use_amp = config.use_amp and torch.cuda.is_available()
         self.scaler = GradScaler() if self.use_amp else None
 
-        if self.use_amp:
-            print(f"   启用混合精度训练 (AMP)")
-
         self.grad_accum_steps = config.gradient_accumulation_steps
         self.train_losses = []
         self.val_losses = []
@@ -57,7 +47,6 @@ class DIPGNNTrainer:
         clear_gpu_cache()
 
     def train_epoch(self, dataloader, epoch: int) -> Dict[str, float]:
-        """训练一个epoch"""
         self.model.train()
         total_loss = 0.0
         total_state_loss = 0.0
@@ -162,7 +151,6 @@ class DIPGNNTrainer:
         }
 
     def evaluate(self, dataloader, desc: str = "Evaluating") -> Dict[str, float]:
-        """评估模型"""
         self.model.eval()
         total_loss = 0.0
         num_batches = 0
@@ -209,7 +197,6 @@ class DIPGNNTrainer:
 
     def compute_metrics(self, predictions: Dict[str, torch.Tensor],
                        targets: Dict[str, torch.Tensor]) -> Dict[str, float]:
-        """计算评估指标"""
         metrics = {}
 
         p = predictions['p']

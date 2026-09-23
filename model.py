@@ -1,7 +1,3 @@
-"""
-model.py - DIPGNN模型定义
-"""
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -9,7 +5,6 @@ from typing import Dict, List, Optional
 
 
 class DynamicAttention(nn.Module):
-    """动态注意力机制 - 公式(1)"""
     def __init__(self, node_feat_dim: int, edge_feat_dim: int, hidden_dim: int):
         super().__init__()
         self.node_feat_dim = node_feat_dim
@@ -30,9 +25,6 @@ class DynamicAttention(nn.Module):
 
 
 class DirectedGRUCell(nn.Module):
-    """
-    有向门控循环单元 (DGRU) - 公式(6)
-    """
     def __init__(self, node_feat_dim: int, hidden_dim: int, num_classes: int):
         super().__init__()
         self.node_feat_dim = node_feat_dim
@@ -59,10 +51,6 @@ class DirectedGRUCell(nn.Module):
 
 
 class DIPGNN(nn.Module):
-    """
-    Directed Information Propagation Graph Neural Network
-    """
-
     def __init__(self, config):
         super().__init__()
         self.config = config
@@ -74,25 +62,21 @@ class DIPGNN(nn.Module):
 
         self.state_names = ['S', 'E1', 'E2', 'I', 'R', 'D']
 
-        # 动态注意力
         self.attention = DynamicAttention(
             self.node_feat_dim,
             self.edge_feat_dim,
             self.hidden_dim
         )
 
-        # 有向GRU
         self.dgru = DirectedGRUCell(
             self.node_feat_dim,
             self.hidden_dim,
             self.num_classes
         )
 
-        # 抑制势能编码器
         self.W_xi = nn.Linear(self.node_feat_dim + self.hidden_dim, self.hidden_dim)
         self.u_xi = nn.Linear(self.hidden_dim, 1, bias=False)
 
-        # 状态转移矩阵生成器
         self.mlp_shared = nn.Linear(
             self.hidden_dim + self.hidden_dim + 1,
             self.hidden_dim
@@ -101,17 +85,13 @@ class DIPGNN(nn.Module):
             nn.Linear(self.hidden_dim, 1) for _ in range(self.num_classes ** 2)
         ])
 
-        # 转移掩码
         self._build_transition_mask()
 
-        # 解码器
         self.decoder = nn.Linear(self.hidden_dim, self.node_feat_dim)
 
-        # 距离矩阵
         self._init_distance_matrix()
 
     def _build_transition_mask(self):
-        """构建状态转移掩码 - 图2"""
         mask = torch.zeros(self.num_classes, self.num_classes)
         allowed_transitions = [
             (0, 1), (0, 5),  # S -> E1, S -> D
@@ -126,7 +106,6 @@ class DIPGNN(nn.Module):
         self.register_buffer('transition_mask', mask)
 
     def _init_distance_matrix(self):
-        """初始化节点间传播距离矩阵"""
         dist = torch.randn(self.num_nodes, self.num_nodes).abs()
         dist = dist / (dist.max() + 1e-8)
         self.register_buffer('distance_matrix', dist)
@@ -134,23 +113,18 @@ class DIPGNN(nn.Module):
     def compute_edge_weights(self, node_features: torch.Tensor,
                             edge_indices: torch.Tensor,
                             edge_features: torch.Tensor) -> torch.Tensor:
-        """计算边权重 - 公式(1)"""
         src, dst = edge_indices[0], edge_indices[1]
-        # node_features: [N, D], 取源节点和目标节点特征
         x_src = node_features[src]  # [E, D]
         x_dst = node_features[dst]  # [E, D]
-        # edge_features: [E, D_edge]
         w = self.attention(x_src, x_dst, edge_features)
         return w  # [E]
 
     def compute_excitation(self, p: torch.Tensor, edge_weights: torch.Tensor,
                           edge_indices: torch.Tensor, lags: torch.Tensor,
                           gamma: float) -> torch.Tensor:
-        """计算激发势能 - 公式(3)"""
         N = p.shape[0]
         src, dst = edge_indices[0], edge_indices[1]
 
-        # I态概率 + gamma * E2态概率
         source_contribution = p[src, 3] + gamma * p[src, 2]
         phi = torch.exp(-self.config.beta * lags)
         weighted = edge_weights * phi * source_contribution
@@ -162,7 +136,6 @@ class DIPGNN(nn.Module):
 
     def compute_inhibition(self, node_features: torch.Tensor,
                           h_prev: torch.Tensor) -> torch.Tensor:
-        """计算抑制势能 - 公式(4)"""
         concat = torch.cat([node_features, h_prev], dim=-1)
         h = F.relu(self.W_xi(concat))
         xi = torch.sigmoid(self.u_xi(h))
@@ -171,12 +144,10 @@ class DIPGNN(nn.Module):
     def compute_net_driving_force(self, psi: torch.Tensor,
                                   xi: torch.Tensor,
                                   lambda_: float) -> torch.Tensor:
-        """计算净驱动力 - 公式(5)"""
         return psi * (1 - lambda_ * xi)
 
     def compute_global_context(self, h: torch.Tensor,
                               p: torch.Tensor) -> torch.Tensor:
-        """计算全局上下文 - 公式(7)"""
         infection_prob = p[:, 3]
         total_prob = infection_prob.sum() + 1e-8
         C = (h * infection_prob.unsqueeze(-1)).sum(dim=0) / total_prob
@@ -185,7 +156,6 @@ class DIPGNN(nn.Module):
     def generate_transition_matrix(self, h: torch.Tensor,
                                    C: torch.Tensor,
                                    delta: torch.Tensor) -> torch.Tensor:
-        """生成状态转移矩阵 - 公式(8)"""
         N = h.shape[0]
 
         C_expanded = C.unsqueeze(0).expand(N, -1)
@@ -212,15 +182,12 @@ class DIPGNN(nn.Module):
                     edge_indices: torch.Tensor,
                     edge_features: torch.Tensor,
                     lags: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """单步前向传播"""
         N = self.num_nodes
         src, dst = edge_indices[0], edge_indices[1]
         E = len(src)
 
-        # 1. 边权重
         w = self.compute_edge_weights(node_features, edge_indices, edge_features)
 
-        # 2. 入度和出度标准化
         w_in_normalized = torch.zeros_like(w)
         for i in range(N):
             mask = (dst == i)
@@ -233,7 +200,6 @@ class DIPGNN(nn.Module):
             if mask.sum() > 0:
                 w_out_normalized[mask] = F.softmax(w[mask], dim=0)
 
-        # 3. 有向邻域聚合
         agg_in = torch.zeros(N, self.hidden_dim, device=node_features.device)
         for i in range(N):
             mask = (dst == i)
@@ -250,10 +216,7 @@ class DIPGNN(nn.Module):
                 weights = w_out_normalized[mask]
                 agg_out[i] = (weights.unsqueeze(-1) * h_prev[dst_nodes]).sum(dim=0)
 
-        # 4. DGRU更新
         h_new = self.dgru(node_features, h_prev, agg_in, agg_out, p_prev)
-
-        # 5-10. 传播动力学
         psi = self.compute_excitation(p_prev, w, edge_indices, lags, self.config.gamma)
         xi = self.compute_inhibition(node_features, h_prev)
         delta = self.compute_net_driving_force(psi, xi, self.config.lambda_)
@@ -262,7 +225,6 @@ class DIPGNN(nn.Module):
         p_new = torch.bmm(p_prev.unsqueeze(1), Q).squeeze(1)
         x_recon = self.decoder(h_new)
 
-        # 态势摘要 (3.4.1)
         rho = torch.tensor(self.config.rho, device=p_new.device)
         mu = (p_new * rho.unsqueeze(0)).sum(dim=-1)
 
@@ -286,7 +248,6 @@ class DIPGNN(nn.Module):
                edge_features: torch.Tensor,
                lags: torch.Tensor,
                return_sequences: bool = True) -> Dict[str, torch.Tensor]:
-        """完整时序前向传播"""
         if node_features.dim() == 3:
             B, N, D = node_features.shape
             T = 1
@@ -301,7 +262,6 @@ class DIPGNN(nn.Module):
             node_features = node_features.unsqueeze(0)
             has_batch = False
 
-        # 确保边特征有batch维度
         if edge_features.dim() == 2:
             edge_features = edge_features.unsqueeze(0).expand(B, -1, -1)
 
@@ -361,7 +321,6 @@ class DIPGNN(nn.Module):
 
 
 class DIPGNNLoss(nn.Module):
-    """多任务损失函数 - 公式(9)"""
     def __init__(self, alpha: float = 0.5, beta_loss: float = 0.1):
         super().__init__()
         self.alpha = alpha

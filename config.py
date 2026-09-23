@@ -1,38 +1,28 @@
-"""
-config.py - 配置类定义
-"""
-
 from dataclasses import dataclass
 from typing import List, Optional
 
 
 @dataclass
 class DIPGNNConfig:
-    """DIPGNN模型配置"""
-
-    # ============ 数据配置 ============
     stock_data_path: str = "./data"
     num_time_steps: int = 60
-    node_feat_dim: int = 13  # 根据实际数据特征数量调整
-    edge_feat_dim: int = 1   # 边特征维度
+    node_feat_dim: int = 13
+    edge_feat_dim: int = 1
     num_classes: int = 6
     train_ratio: float = 0.7
     val_ratio: float = 0.15
     test_ratio: float = 0.15
 
-    # ============ 模型配置 ============
     hidden_dim: int = 64
     num_heads: int = 4
     gru_layers: int = 2
     num_nodes: int = 100
 
-    # ============ 超参数 ============
     gamma: float = 0.4
     lambda_: float = 0.6
     beta: float = 0.2
     zeta: float = 0.1
 
-    # ============ 训练配置 ============
     learning_rate: float = 1e-3
     min_lr: float = 1e-5
     batch_size: int = 16
@@ -41,18 +31,15 @@ class DIPGNNConfig:
     bptt_steps: int = 10
     weight_decay: float = 1e-4
 
-    # ============ 损失权重 ============
     alpha: float = 0.5
     beta_loss: float = 0.1
 
-    # ============ GPU配置 ============
     device_ids: Optional[List[int]] = None
     use_amp: bool = False
     gradient_accumulation_steps: int = 1
     num_workers: int = 4
     pin_memory: bool = True
 
-    # ============ 状态指数映射 ============
     rho: List[float] = None
 
     def __post_init__(self):
